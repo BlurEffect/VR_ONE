@@ -6,7 +6,11 @@ public class ShipSteeringProfile : ScriptableObject
     [Header("Avoidance")]
     public float     avoidDistance = 15f;
     public float     shipRadius    =  0.5f;
+    [Tooltip("Should only contain the AvoidanceVolume layer (smooth envelopes around capital ships).")]
     public LayerMask obstacleMask;
+    public float     avoidLookAheadTime = 2f;    // look-ahead = max(avoidDistance, speed * this)
+    [Range(0f, 1f)]
+    public float     avoidBrakeFactor   = 0.4f;  // speed reduction at full urgency — tightens the turn
 
     [Header("Separation")]
     public float separationDistance = 10f;

@@ -16,7 +16,7 @@ MonoBehaviour:
   fleeWeight: 0
   arriveWeight: 1
   wanderWeight: 0
-  avoidWeight: 0
+  avoidWeight: 1
   cohesionWeight: 0
   separationWeight: 0.4
   alignmentWeight: 0

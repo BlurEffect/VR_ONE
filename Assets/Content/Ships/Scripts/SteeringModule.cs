@@ -55,29 +55,121 @@ public static class SteeringModule
     }
 
     // ---------------------------------------------
-    // AvoidObstacles — fan of 5 feeler SphereCasts
+    // AvoidObstacles — 3D cross of 5 feeler SphereCasts
     // ---------------------------------------------
-    public static Vector3 AvoidObstacles(Transform self, float avoidDistance, LayerMask mask, float shipRadius)
+    // Returns a unit dodge direction (or zero) and the urgency (0..1) of the closest threat.
+    // The mask should only contain the AvoidanceVolume layer: smooth, convex/primitive envelopes
+    // around capital ships, separate from the detailed hull colliders projectiles hit, so ships
+    // don't steer into the crannies between hull parts.
+    private static readonly float[]    s_feelerWeights = { 1f, 0.75f, 0.75f, 0.75f, 0.75f };
+    private static readonly Collider[] s_overlapBuffer = new Collider[8];
+    private const float FeelerAngle = 25f;
+
+    public static Vector3 AvoidObstacles(Transform self, Collider selfCollider, float lookAhead, LayerMask mask,
+                                          float shipRadius, out float urgency, bool debugDraw = false)
     {
-        // Angles and weights: straight ahead most urgent, outer rays less so
-        float[] angles  = {  0f, 20f, -20f, 45f, -45f };
-        float[] weights = { 1f, 0.75f, 0.75f, 0.5f, 0.5f };
+        Vector3 forward = self.forward;
+        Vector3 steer   = Vector3.zero;
+        urgency = 0f;
 
-        Vector3 steer = Vector3.zero;
-
-        for (int i = 0; i < angles.Length; i++)
+        // Already inside a volume — SphereCasts can't see colliders they start in, so push straight out
+        if (TryEscapeVolume(self, selfCollider, mask, shipRadius, out Vector3 escapeDir))
         {
-            Vector3 dir = Quaternion.AngleAxis(angles[i], self.up) * self.forward;
-            float dist = avoidDistance * (i == 0 ? 1f : 0.7f);
+            urgency = 1f;
+            return escapeDir;
+        }
 
-            if (Physics.SphereCast(self.position, shipRadius, dir, out RaycastHit hit, dist, mask))
+        // Track the clearest side feeler as a fallback dodge for flat head-on hits
+        Vector3 clearestDir  = self.up;
+        float   clearestDist = -1f;
+
+        for (int i = 0; i < s_feelerWeights.Length; i++)
+        {
+            Vector3 dir = i switch
             {
-                float urgency = 1f - (hit.distance / dist);
-                steer += Vector3.Reflect(dir, hit.normal).normalized * weights[i] * urgency;
+                1 => Quaternion.AngleAxis( FeelerAngle, self.up)    * forward,
+                2 => Quaternion.AngleAxis(-FeelerAngle, self.up)    * forward,
+                3 => Quaternion.AngleAxis(-FeelerAngle, self.right) * forward, // pitch up
+                4 => Quaternion.AngleAxis( FeelerAngle, self.right) * forward, // pitch down
+                _ => forward
+            };
+            float dist = lookAhead * (i == 0 ? 1f : 0.7f);
+
+            bool hitObstacle = Physics.SphereCast(self.position, shipRadius, dir, out RaycastHit hit, dist, mask,
+                                                   QueryTriggerInteraction.Ignore);
+
+            float freeDist = hitObstacle ? hit.distance : dist;
+            if (i > 0 && freeDist / dist > clearestDist)
+            {
+                clearestDist = freeDist / dist;
+                clearestDir  = dir;
+            }
+
+            if (debugDraw)
+                Debug.DrawRay(self.position, dir * freeDist, hitObstacle ? Color.red : Color.green);
+
+            if (!hitObstacle)
+                continue;
+
+            float u = s_feelerWeights[i] * (1f - hit.distance / dist);
+            urgency = Mathf.Max(urgency, u);
+
+            // Push sideways off the surface — never back into it
+            Vector3 lateral = Vector3.ProjectOnPlane(hit.normal, forward);
+            if (lateral.sqrMagnitude > 0.01f)
+                steer += lateral.normalized * u;
+        }
+
+        if (urgency <= 0f)
+            return Vector3.zero;
+
+        // Head-on hit against a flat face gives no lateral component — turn toward the clearest feeler
+        if (steer.sqrMagnitude < 0.0001f)
+            steer = Vector3.ProjectOnPlane(clearestDir, forward);
+
+        if (steer.sqrMagnitude < 0.0001f)
+            steer = self.up;
+
+        return steer.normalized;
+    }
+
+    // Requires primitive or convex colliders on the volume (ComputePenetration / containment overlap).
+    private static bool TryEscapeVolume(Transform self, Collider selfCollider, LayerMask mask,
+                                         float shipRadius, out Vector3 escapeDir)
+    {
+        escapeDir = Vector3.zero;
+        int count = Physics.OverlapSphereNonAlloc(self.position, shipRadius, s_overlapBuffer, mask,
+                                                  QueryTriggerInteraction.Ignore);
+        if (count == 0)
+            return false;
+
+        bool inside = false;
+        for (int i = 0; i < count; i++)
+        {
+            Collider volume = s_overlapBuffer[i];
+            if (selfCollider == null)
+            {
+                escapeDir += self.position - volume.bounds.center;
+                inside = true;
+            }
+            else if (Physics.ComputePenetration(selfCollider, selfCollider.transform.position, selfCollider.transform.rotation,
+                                                volume, volume.transform.position, volume.transform.rotation,
+                                                out Vector3 dir, out float dist))
+            {
+                escapeDir += dir * Mathf.Max(dist, 0.01f);
+                inside = true;
             }
         }
 
-        return steer.sqrMagnitude > 0f ? steer.normalized : Vector3.zero;
+        // Only grazing the shell — let the feelers handle it
+        if (!inside)
+            return false;
+
+        if (escapeDir.sqrMagnitude < 0.0001f)
+            escapeDir = self.up;
+
+        escapeDir.Normalize();
+        return true;
     }
 
     // ---------------------------------------------

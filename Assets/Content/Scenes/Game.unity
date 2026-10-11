@@ -410,8 +410,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 189689696}
   serializedVersion: 2
-  m_LocalRotation: {x: 0, y: -0.32611293, z: 0, w: 0.94533086}
-  m_LocalPosition: {x: 215, y: 52.6, z: -241.9}
+  m_LocalRotation: {x: 0.08626693, y: 0, z: 0, w: 0.99627215}
+  m_LocalPosition: {x: 0, y: 174, z: -590}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -2834,11 +2834,8 @@ MonoBehaviour:
   - {fileID: 734039246}
   - {fileID: 1309871169}
   patrolRouteRoot: {fileID: 1050401848}
-  initialEnemies:
-  - target: {fileID: 0}
-    shipClass: 0
-  - target: {fileID: 0}
-    shipClass: 0
+  fighterStrikeShare: 0
+  initialEnemies: []
 --- !u!1001 &1578066143
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -3027,6 +3024,7 @@ MonoBehaviour:
   ships:
   - {fileID: 0}
   patrolRouteRoot: {fileID: 856831529}
+  fighterStrikeShare: 0.3
   initialEnemies:
   - target: {fileID: 734039247}
     shipClass: 0

@@ -10,17 +10,24 @@ public class FactionManager : MonoBehaviour
     [Header("Patrol")]
     [SerializeField] private Transform patrolRouteRoot;
 
+    [Header("Capital Ship Strikes")]
+    [Tooltip("Share of this faction's fighters sent against enemy capital ships instead of dogfighting.")]
+    [Range(0f, 1f)]
+    [SerializeField] private float fighterStrikeShare = 0.3f;
+
     [Header("Initial Enemies (for testing without a GameManager)")]
     [SerializeField] private List<EnemyEntry> initialEnemies = new();
 
     private Transform[]      _patrolWaypoints = System.Array.Empty<Transform>();
     private List<EnemyEntry> _enemyTargets    = new();
-    private List<Transform>  _pool            = new();
+    private List<Transform>  _enemyFighters   = new();
+    private List<Transform>  _capitalCores    = new();
+    private List<Transform>  _liveTurrets     = new();
 
     void Start()
     {
         foreach (EnemyEntry entry in initialEnemies)
-            if (entry.target != null) _enemyTargets.Add(entry);
+            if (entry.target != null) RegisterEnemy(entry.target, entry.shipClass);
 
         if (patrolRouteRoot != null)
         {
@@ -41,16 +48,28 @@ public class FactionManager : MonoBehaviour
 
     public void RegisterEnemy(Transform enemy, ShipClass shipClass)
     {
-        if (!_enemyTargets.Exists(e => e.target == enemy))
-            _enemyTargets.Add(new EnemyEntry { target = enemy, shipClass = shipClass });
+        if (_enemyTargets.Exists(e => e.target == enemy)) return;
+
+        _enemyTargets.Add(new EnemyEntry { target = enemy, shipClass = shipClass });
+
+        // Losing a turret changes the strike pool — re-assign so its attackers move on
+        if (shipClass == ShipClass.CapitalShip && enemy.TryGetComponent(out ShipAI capitalAi))
+            capitalAi.OnTurretDestroyed += DistributeTargets;
     }
 
     public void UnregisterEnemy(Transform enemy)
     {
+        if (enemy != null && enemy.TryGetComponent(out ShipAI capitalAi))
+            capitalAi.OnTurretDestroyed -= DistributeTargets;
+
         _enemyTargets.RemoveAll(e => e.target == enemy);
     }
 
-    // Round-robin assignment within matching ship class; falls back to all enemies if none match.
+    // Capital ships: round-robin over enemy capital ships, else ClearTarget().
+    // Fighters: the first fighterStrikeShare of them (by list order, so roles stay stable) are
+    // strikers and go for live enemy turrets. The rest prioritize enemy small craft. Either way the
+    // fallback chain is small craft -> live turrets -> capital ship core, so the core is only
+    // targeted once no enemy fighters and no turrets remain.
     public void DistributeTargets()
     {
         _enemyTargets.RemoveAll(e => e.target == null);
@@ -58,22 +77,51 @@ public class FactionManager : MonoBehaviour
 
         if (_enemyTargets.Count == 0) { OrderClearTargets(); return; }
 
+        _enemyFighters.Clear();
+        _capitalCores.Clear();
+        foreach (EnemyEntry e in _enemyTargets)
+        {
+            if      (e.shipClass == ShipClass.Fighter)     _enemyFighters.Add(e.target);
+            else if (e.shipClass == ShipClass.CapitalShip) _capitalCores.Add(e.target);
+        }
+        CollectLiveTurrets();
+
+        int fighterCount = ships.FindAll(s => s.shipClass == ShipClass.Fighter).Count;
+        int strikeCount  = _liveTurrets.Count > 0 ? Mathf.RoundToInt(fighterCount * fighterStrikeShare) : 0;
+        int strikeIdx    = 0;
+
         for (int i = 0; i < ships.Count; i++)
         {
-            _pool.Clear();
-            ShipClass cls = ships[i].shipClass;
-            foreach (EnemyEntry e in _enemyTargets)
-                if (e.shipClass == cls) _pool.Add(e.target);
-
-            if (_pool.Count == 0)
+            List<Transform> pool;
+            if (ships[i].shipClass == ShipClass.Fighter)
             {
-                if (ships[i].shipClass != ShipClass.Fighter)
-                    { ships[i].ClearTarget(); continue; }
-                foreach (EnemyEntry e in _enemyTargets) _pool.Add(e.target);
+                if (strikeIdx < strikeCount)
+                {
+                    ships[i].AssignTarget(_liveTurrets[strikeIdx % _liveTurrets.Count]);
+                    strikeIdx++;
+                    continue;
+                }
+                pool = _enemyFighters.Count > 0 ? _enemyFighters
+                     : _liveTurrets.Count   > 0 ? _liveTurrets
+                     : _capitalCores;
+            }
+            else
+            {
+                pool = _capitalCores;
             }
 
-            ships[i].AssignTarget(_pool[i % _pool.Count]);
+            if (pool.Count == 0) { ships[i].ClearTarget(); continue; }
+            ships[i].AssignTarget(pool[i % pool.Count]);
         }
+    }
+
+    // Live turret positions (on the hull surface) of every enemy capital ship.
+    private void CollectLiveTurrets()
+    {
+        _liveTurrets.Clear();
+        foreach (Transform core in _capitalCores)
+            if (core.TryGetComponent(out ShipAI capitalAi))
+                capitalAi.GetStrikePoints(_liveTurrets);
     }
 
     // Focus every ship on a single priority target.

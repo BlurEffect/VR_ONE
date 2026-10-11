@@ -12,11 +12,11 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c28d49564ce7b4b4da43c96a9cbddeda, type: 3}
   m_Name: ShipSteeringProfile_Fighter
   m_EditorClassIdentifier: Assembly-CSharp::ShipSteeringProfile
-  avoidDistance: 15
-  shipRadius: 5.5
+  avoidDistance: 40
+  shipRadius: 3
   obstacleMask:
     serializedVersion: 2
-    m_Bits: 193
+    m_Bits: 256
   separationDistance: 10
   maxSteeringAngle: 90
   wanderJitter: 0.5

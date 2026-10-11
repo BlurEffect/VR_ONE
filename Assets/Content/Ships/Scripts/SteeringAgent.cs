@@ -30,6 +30,9 @@ public class SteeringAgent : MonoBehaviour
     public Vector3 groupDirection;
     public Vector3 neighborPosition;
 
+    [Header("Debug")]
+    public bool debugAvoidance;             // draws avoidance feelers in the Scene view
+
     // Outputs read by FlightController
     public Vector3 desiredDirection { get; private set; }
     public float   desiredSpeed     { get; private set; }
@@ -41,6 +44,12 @@ public class SteeringAgent : MonoBehaviour
     private bool      _attackRunBreakOff;
     private Vector3   _breakOffDir;
     private Transform _prevSeekTarget;
+    private Collider  _selfCollider;        // used to push out of avoidance volumes
+
+    void Awake()
+    {
+        _selfCollider = GetComponentInChildren<Collider>();
+    }
 
     public void ComputeSteering(Vector3 currentForward, Vector3 currentVelocity, float maxSpeed)
     {
@@ -69,12 +78,6 @@ public class SteeringAgent : MonoBehaviour
                             steeringProfile.wanderJitter, steeringProfile.wanderRadius,
                             steeringProfile.wanderProjectDistance, maxSpeed)
                         * behaviorProfile.wanderWeight;
-
-        // --- Avoidance ---
-        if (behaviorProfile.avoidWeight > 0f)
-            combined += SteeringModule.AvoidObstacles(transform,
-                            steeringProfile.avoidDistance, steeringProfile.obstacleMask, steeringProfile.shipRadius)
-                        * maxSpeed * behaviorProfile.avoidWeight;
 
         // --- Flocking ---
         if (behaviorProfile.cohesionWeight > 0f)
@@ -155,6 +158,25 @@ public class SteeringAgent : MonoBehaviour
             combined += SteeringModule.Patrol(transform.position, patrolWaypoints,
                             ref _currentWaypointIndex, steeringProfile.waypointReachRadius, maxSpeed)
                         * behaviorProfile.patrolWeight;
+
+        // --- Avoidance (priority override, not part of the weighted sum) ---
+        // Overrides the other behaviors in proportion to urgency so attack runs / containment
+        // can't drown it out. Brakes while dodging: FlightController turns at acceleration / speed,
+        // so slowing down tightens the turn.
+        if (behaviorProfile.avoidWeight > 0f)
+        {
+            float lookAhead = Mathf.Max(steeringProfile.avoidDistance,
+                                        currentVelocity.magnitude * steeringProfile.avoidLookAheadTime);
+            Vector3 avoidDir = SteeringModule.AvoidObstacles(transform, _selfCollider, lookAhead,
+                                   steeringProfile.obstacleMask, steeringProfile.shipRadius,
+                                   out float urgency, debugAvoidance);
+            if (urgency > 0f)
+            {
+                float   t        = Mathf.Clamp01(urgency * behaviorProfile.avoidWeight);
+                Vector3 avoidVel = avoidDir * maxSpeed * (1f - steeringProfile.avoidBrakeFactor * urgency);
+                combined = Vector3.Lerp(combined, avoidVel, t);
+            }
+        }
 
         // --- Resolve ---
         if (combined.sqrMagnitude < 0.001f)

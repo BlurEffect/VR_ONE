@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 // Per-ship tactical brain. Acquires targets via sensor profile, assigns them to turrets,
@@ -28,6 +29,9 @@ public class ShipAI : MonoBehaviour
     public Transform MovementTarget  { get; private set; }
     public SteeringAgent SteeringAgent => _steeringAgent;
 
+    // Fired when any turret's HealthComponent is destroyed — enemy FactionManagers re-assign strikes.
+    public event System.Action OnTurretDestroyed;
+
     private SteeringAgent _steeringAgent;
     private float _scanTimer;
     private Collider[] _scannedEnemies = System.Array.Empty<Collider>();
@@ -35,6 +39,16 @@ public class ShipAI : MonoBehaviour
     void Awake()
     {
         _steeringAgent = GetComponent<SteeringAgent>();
+
+        SubscribeTurretHealth(primaryMounts);
+        SubscribeTurretHealth(pointDefenseMounts);
+    }
+
+    private void SubscribeTurretHealth(TurretMount[] mounts)
+    {
+        foreach (TurretMount mount in mounts)
+            if (mount.targeting != null && mount.targeting.TryGetComponent(out HealthComponent hp))
+                hp.OnDestroyed.AddListener(() => OnTurretDestroyed?.Invoke());
     }
 
     void Update()
@@ -57,6 +71,23 @@ public class ShipAI : MonoBehaviour
     public void ClearTarget()                    => AssignedTarget  = null;
     public void AssignMovementTarget(Transform t) => MovementTarget = t;
     public void ClearMovementTarget()             => MovementTarget = null;
+
+    // Live turret positions on the hull surface — aim points for enemy strike runs.
+    public void GetStrikePoints(List<Transform> results)
+    {
+        AddLiveTurrets(primaryMounts, results);
+        AddLiveTurrets(pointDefenseMounts, results);
+    }
+
+    private static void AddLiveTurrets(TurretMount[] mounts, List<Transform> results)
+    {
+        foreach (TurretMount mount in mounts)
+        {
+            if (mount.targeting == null) continue;
+            if (mount.targeting.TryGetComponent(out HealthComponent hp) && hp.IsDestroyed) continue;
+            results.Add(mount.targeting.transform);
+        }
+    }
 
     private void ScanForEnemies()
     {

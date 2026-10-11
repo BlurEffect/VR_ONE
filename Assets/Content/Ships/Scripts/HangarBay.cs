@@ -118,6 +118,8 @@ public class HangarBay : MonoBehaviour
     void HandleLaunchedShipDestroyed(GameObject ship, ShipAI ai, List<ShipAI> trackingList)
     {
         _enemyFaction?.UnregisterEnemy(ship.transform);
+        // Re-assign immediately so whoever was chasing this ship doesn't fall back to self-scanning
+        _enemyFaction?.DistributeTargets();
         trackingList.Remove(ai);
         DestroyedCount++;
     }
